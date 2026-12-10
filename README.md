@@ -125,3 +125,27 @@ projection-lab/build/outputs/apk/debug/projection-lab-debug.apk
 - [LibADB Android](https://github.com/MuntashirAkon/libadb-android)：本机 ADB 配对、连接与发现；使用 Conscrypt、Bouncy Castle、spake2-android 等组件，许可见第三方声明及应用内开源许可。
 
 本项目代码采用 [MIT License](LICENSE)，第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。这是社区独立实验，与 Apple、小米或上述参考项目没有官方合作关系。
+
+## 本分支改了什么（LiinterM 版本）
+
+### 原版的问题
+
+1. **只看角度判定折叠**：本机展开时角度读数在 159°~176° 漂移，甩手机/横屏倾斜还会让它瞬间跳到 150° 附近，导致没折叠也出动画、随机闪一下；
+2. **展开初段动画太晚**：posture 0→1 时角度只有 0°~30°，原版要等角度涨上来才显示动画；
+3. **宿主掉线不自恢复**：渲染助手异常时画面直接消失，进程却看起来正常，只能手动重开 App；
+4. **没有状态可视化**：动画没出现时无法判断是没判定为折叠、宿主没起来还是捕获失效。
+
+### 现在的判定
+
+| 状态 | 判定 | 动画 |
+|---|---|---|
+| 完全展开 | `posture=3 && fold=0` | 屏蔽 |
+| 完全闭合 | `posture=0 && fold=1` | 屏蔽 |
+| posture 0/1 折叠初段 | `contact=0` 屏蔽；`contact=1` 立刻显示 | 按霍尔接触位 |
+| posture 2 | 持续 ≥90ms 才算折叠，滤掉甩动抖动 | 正常 |
+
+### 新增功能
+
+- **渲染宿主自恢复**：看门狗 + 折叠自检 + 截图自检 + 重启后重挂载，可在「稳定性」里开关；
+- **合上锁屏**：桌面/锁屏折合时自动锁屏，可单独开关；
+- **实时状态监控**：设置页顶部按需启动 60 秒，显示角度/发布角/posture/fold/contact/是否屏蔽，便于排查。
