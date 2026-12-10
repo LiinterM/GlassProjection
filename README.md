@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **本仓库是 [spideytznn/GlassProjection](https://github.com/spideytznn/GlassProjection) 的分支（Liinternationman5 版本）。**
+> 在原版基础上修改了折叠动画的判定逻辑（端点状态、霍尔接触、posture 去抖）与渲染宿主自恢复行为。
+> 原项目版权归原作者所有，本分支沿用原仓库的 LICENSE。
+
 # 玻璃投影 · GlassProjection
 
 为小米折叠屏制作的玻璃开合动画：把屏幕想象成正在翻开的玻璃，画面像玻璃下方的一张纸，随着铰链角度产生投影与渐变模糊。
