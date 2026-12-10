@@ -7,10 +7,10 @@ import android.os.*;
 public final class ProjectionProvider extends ContentProvider {
     public boolean onCreate(){AnimationSettings.init(getContext());return true;}
     @Override public Bundle call(String method,String arg,Bundle extras){
-        if(Binder.getCallingUid()!=2000 && Binder.getCallingUid()!=android.os.Process.myUid())throw new SecurityException("Own app or ADB shell only");
+        if(Binder.getCallingUid()!=2000 && Binder.getCallingUid()!=0 && Binder.getCallingUid()!=android.os.Process.myUid())throw new SecurityException("Own app or ADB shell only");
         Bundle b=new Bundle();
         if("helper-connect".equals(method)){
-            if(Binder.getCallingUid()!=2000)throw new SecurityException("Shell host only");
+            if(Binder.getCallingUid()!=2000&&Binder.getCallingUid()!=0)throw new SecurityException("Shell host only");
             MobileHelper.init(getContext());
             try{
                 boolean accepted=MobileHelper.prefersWireless()&&extras!=null&&extras.getBinder("host")!=null&&extras.getLong("version")==getContext().getPackageManager().getPackageInfo(getContext().getPackageName(),0).getLongVersionCode();
@@ -25,7 +25,7 @@ public final class ProjectionProvider extends ContentProvider {
         if("mirror-fold".equals(method)){ProjectionService.mirrorFoldTest(arg==null?55:Integer.parseInt(arg));return b;}
         if("mirror-frame".equals(method)){return ProjectionService.mirrorFrame();}
         if("mirror-listen".equals(method)){
-            if(Binder.getCallingUid()!=2000)throw new SecurityException("Shell renderer only");
+            if(Binder.getCallingUid()!=2000&&Binder.getCallingUid()!=0)throw new SecurityException("Shell renderer only");
             ProjectionService.listenRenderer(extras==null?null:extras.getBinder("listener"));
             b.putBoolean("supported",true);b.putBoolean("pushFrames",true);return b;
         }
@@ -33,7 +33,7 @@ public final class ProjectionProvider extends ContentProvider {
         if("mirror-cover-content-ready".equals(method)){ProjectionService.markCoverReady(arg);return b;}
         if("desktop-disable".equals(method)){ProjectionService.stop();return b;}
         if("desktop-telemetry".equals(method)) {
-            if(Binder.getCallingUid()==2000&&extras!=null&&extras.containsKey("directContactAvailable"))
+            if((Binder.getCallingUid()==2000||Binder.getCallingUid()==0)&&extras!=null&&extras.containsKey("directContactAvailable"))
                 ProjectionService.deliverDirectContact(extras);
             ProjectionService.helperAt=SystemClock.uptimeMillis();
             b.putLong("updatedAt",ProjectionService.updatedAt);b.putBoolean("allowed",ProjectionService.allowed);

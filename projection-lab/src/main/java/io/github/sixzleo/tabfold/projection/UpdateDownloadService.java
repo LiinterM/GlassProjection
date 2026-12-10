@@ -68,7 +68,6 @@ public final class UpdateDownloadService extends Service {
         }
         return builder.build();
     }
-    @Override public void onTimeout(int startId,int fgsType){if(transfer!=null)transfer.cancel();finish(new InterruptedIOException("下载已暂停，进度已保存"));}
     @Override public void onDestroy(){
         destroyed=true;if(transfer!=null)transfer.cancel();worker.shutdownNow();
         if(running){running=false;updates.failed(new InterruptedIOException("下载已暂停，进度已保存"));}

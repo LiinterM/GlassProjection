@@ -31,11 +31,17 @@ public final class DesktopActivity extends Activity {
     private Button blacklist;
     private SeekBar blur,stretch,open,close,holdTime,startAngle;
     private Switch swipeRestore;
+    private Switch foldLockSwitch;
+    private Switch autoHostSwitch;
+    private static long monitorEndAt;
+    private static android.os.Handler monitorHandler;
+    private static Runnable monitorTick;
+    private static TextView monitorText;
     private boolean waitingNotifications;
     private final Runnable tick=new Runnable(){public void run(){refreshStatus();handler.postDelayed(this,700);}};
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public void onCreate(Bundle saved){
-        super.onCreate(saved);waitingNotifications=saved!=null&&saved.getBoolean("waitingNotifications");AnimationSettings.init(this);MobileHelper.init(this);
+        super.onCreate(saved);waitingNotifications=saved!=null&&saved.getBoolean("waitingNotifications");AnimationSettings.init(this);MobileHelper.init(this);RootBootstrap.ensure(this);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         scroll.setClipToPadding(false);setContentView(scroll);
@@ -60,9 +66,24 @@ public final class DesktopActivity extends Activity {
         page.addView(text("让每一次开合，柔和衔接。",14,MUTED));space(page,24);
         LinearLayout status=card(page);state=text("动画已就绪",17,ACCENT);state.setTypeface(null,Typeface.BOLD);status.addView(state);
         hint=text("在桌面或亮屏锁屏界面，展开或合拢手机即可体验。",13,MUTED);hint.setPadding(0,dp(7),0,dp(14));status.addView(hint);
+        Button pauseTop=button(status,"暂停动画",()->{ProjectionService.stop();refreshStatus();},true);
+        pauseTop.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(52)));
+        LinearLayout monitorCard=card(page);
+        monitorText=text("实时状态：未开始",13,TEXT);
+        monitorCard.addView(monitorText);
+        LinearLayout monitorRow=new LinearLayout(this);monitorRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button startBtn=button(monitorRow,"开始监控 60s",()->startMonitor(),false);
+        startBtn.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
+        Button stopBtn=button(monitorRow,"停止",()->stopMonitor(),false);
+        stopBtn.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
+        monitorCard.addView(monitorRow);
         section(page,"① 连接手机端助手","首次配对一次，之后自动寻找本机并连接。不用填写 IP 和端口。");
         LinearLayout mobile=card(page);mobileStatus=text("",13,MUTED);mobile.addView(mobileStatus);
         button(mobile,"配对",this::pairWireless,true);
+        button(mobile,"用 root 重写权限（无障碍/悬浮窗）",()->{
+            RootBootstrap.ensure(this,true);
+            Toast.makeText(this,"已用 root 重写，若没弹授权请检查 root 管理器",Toast.LENGTH_LONG).show();
+        },false);
         mobile.addView(text("找不到开发者选项？"+DeveloperOptionsGuide.XIAOMI_PATH,12,MUTED));
         button(mobile,"如何开启开发者选项",()->DeveloperOptionsGuide.show(this),false);
         mobile.addView(text("默认打开配对小窗应用，在系统无线调试中打开配对码窗口，再回到小窗输入 6 位码。重启后若连接不上，请重新开启无线调试；一般无需再次配对。小米还需开启「USB 调试（安全设置）」。",12,MUTED));
@@ -76,6 +97,13 @@ public final class DesktopActivity extends Activity {
         LinearLayout background=card(page);
         button(background,"后台运行设置",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))),false);
         background.addView(text("退出设置页不会暂停动画，也不在最近任务中保留卡片。请允许后台自启动，并在小米后台设置中取消省电限制。",12,MUTED));
+        section(page,"稳定性","动画没出现时自动恢复。");
+        LinearLayout stability=card(page);
+        autoHostSwitch=new Switch(this);autoHostSwitch.setText("自动恢复动画（开机/掉线）");autoHostSwitch.setTextColor(TEXT);autoHostSwitch.setTextSize(16);
+        autoHostSwitch.setChecked(AnimationSettings.autoHost);autoHostSwitch.setPadding(0,dp(10),0,dp(8));
+        autoHostSwitch.setOnCheckedChangeListener((b,checked)->AnimationSettings.autoHost(checked));
+        stability.addView(autoHostSwitch,new LinearLayout.LayoutParams(-1,dp(60)));
+        stability.addView(text("开启：开机、掉线或折叠时自检，异常会自动重启渲染助手；关闭：完全手动。",12,MUTED));
         section(page,"作用范围","选择动画出现的位置，半折悬停时自动恢复正常画面。");
         LinearLayout scope=card(page);
         Switch global=new Switch(this);global.setText("全局启用");global.setTextColor(TEXT);global.setTextSize(16);
@@ -93,6 +121,13 @@ public final class DesktopActivity extends Activity {
         swipeRestore.setOnCheckedChangeListener((b,checked)->AnimationSettings.swipe(checked));
         restore.addView(swipeRestore,new LinearLayout.LayoutParams(-1,dp(60)));
         restore.addView(text("检测到手指滑动就立即回放，静态页面上也有效。轻点不触发，应用仍正常响应手势。",12,MUTED));
+        section(page,"合盖行为","合上手机时怎么处理。");
+        LinearLayout lid=card(page);
+        foldLockSwitch=new Switch(this);foldLockSwitch.setText("桌面合盖时锁屏");foldLockSwitch.setTextColor(TEXT);foldLockSwitch.setTextSize(16);
+        foldLockSwitch.setChecked(AnimationSettings.foldLock);foldLockSwitch.setPadding(0,dp(10),0,dp(8));
+        foldLockSwitch.setOnCheckedChangeListener((b,checked)->AnimationSettings.foldLock(checked));
+        lid.addView(foldLockSwitch,new LinearLayout.LayoutParams(-1,dp(60)));
+        lid.addView(text("开启：停在桌面时合上手机立即锁屏；正在使用应用时合上保持亮屏。关闭：完全交给系统。",12,MUTED));
         section(page,"玻璃质感","调节雾化程度，保留原有的投影形状。");
         blur=slider(card(page),"模糊强度","100% 为当前默认效果；0% 关闭模糊。",0,200,5,AnimationSettings.blurPercent,"%",AnimationSettings::blur);
         section(page,"视差形变","拉伸与裁切同步调节，内外屏共用。");
@@ -106,9 +141,8 @@ public final class DesktopActivity extends Activity {
         close=slider(angles,"合拢时切到外屏","默认 120° · 可调 10–170°",10,170,1,AnimationSettings.closeAngle,"°",AnimationSettings::close);
         space(page,12);button(page,"回到桌面体验",()->startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)),true);
         LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);page.addView(actions);
-        Button reset=button(actions,"恢复默认",()->{AnimationSettings.reset();blur.setProgress(20);stretch.setProgress(ProjectionMath.DEFAULT_STRETCH_PERCENT/5);startAngle.setProgress(0);open.setProgress(50);close.setProgress(110);holdTime.setProgress(2);swipeRestore.setChecked(false);refreshStatus();Toast.makeText(this,"已恢复：模糊 100% · 拉伸裁切 100% · 起始 1° · 展开 60° · 合拢 120° · 悬停 3 秒",Toast.LENGTH_SHORT).show();},false);
-        reset.setLayoutParams(new LinearLayout.LayoutParams(0,dp(52),1));
-        Button pause=button(actions,"暂停动画",()->{ProjectionService.stop();refreshStatus();},false);pause.setLayoutParams(new LinearLayout.LayoutParams(0,dp(52),1));
+        Button reset=button(actions,"恢复默认",()->{AnimationSettings.reset();blur.setProgress(20);stretch.setProgress(ProjectionMath.DEFAULT_STRETCH_PERCENT/5);startAngle.setProgress(0);open.setProgress(50);close.setProgress(110);holdTime.setProgress(2);swipeRestore.setChecked(false);if(foldLockSwitch!=null)foldLockSwitch.setChecked(true);if(autoHostSwitch!=null)autoHostSwitch.setChecked(true);refreshStatus();Toast.makeText(this,"已恢复：模糊 100% · 拉伸裁切 100% · 起始 1° · 展开 60° · 合拢 120° · 悬停 3 秒",Toast.LENGTH_SHORT).show();},false);
+        reset.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(52)));
         TextView foot=text("设置自动保存，下次开合生效。",12,MUTED);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(15),0,0);page.addView(foot);
         button(page,"无线连接开源许可",this::showNotices,false);
         button(page,"更多配对方式",this::alternativePairing,false);
@@ -223,7 +257,28 @@ public final class DesktopActivity extends Activity {
     }
     @Override public void onStart(){super.onStart();updates.observe(updateBadge);updates.check(false);}
     @Override public void onStop(){updates.unobserve(updateBadge);super.onStop();}
-    @Override public void onResume(){super.onResume();if(waitingNotifications){waitingNotifications=false;if(getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())startNotificationPairing();}if(MobileHelper.prefersWireless())MobileHelper.prepare(this);handler.removeCallbacks(tick);handler.post(tick);}
+    private void startMonitor(){
+        monitorEndAt=android.os.SystemClock.uptimeMillis()+60000;
+        ensureMonitor();
+    }
+    private void stopMonitor(){
+        monitorEndAt=0;
+        if(monitorHandler!=null)monitorHandler.removeCallbacksAndMessages(null);
+        if(monitorText!=null)monitorText.setText("实时状态：已停止");
+    }
+    private void ensureMonitor(){
+        if(monitorHandler==null)monitorHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+        if(monitorTick!=null)monitorHandler.removeCallbacks(monitorTick);
+        monitorTick=new Runnable(){public void run(){
+            if(monitorText==null)return;
+            long left=(monitorEndAt-android.os.SystemClock.uptimeMillis())/1000;
+            if(left<=0){monitorText.setText("实时状态：已结束");return;}
+            try{monitorText.setText(ProjectionService.debugSnapshot()+"\n剩余 "+left+" 秒");}catch(Throwable ignored){}
+            monitorHandler.postDelayed(this,300);
+        }};
+        monitorHandler.post(monitorTick);
+    }
+    @Override public void onResume(){super.onResume();if(waitingNotifications){waitingNotifications=false;if(getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())startNotificationPairing();}if(MobileHelper.prefersWireless())MobileHelper.prepare(this);handler.removeCallbacks(tick);handler.post(tick);if(monitorEndAt>android.os.SystemClock.uptimeMillis())ensureMonitor();}
     @Override public void onSaveInstanceState(Bundle out){out.putBoolean("waitingNotifications",waitingNotifications);super.onSaveInstanceState(out);}
     @Override public void onPause(){handler.removeCallbacks(tick);super.onPause();}
 }

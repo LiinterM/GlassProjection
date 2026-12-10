@@ -15,7 +15,7 @@ public final class MobileHelperHost extends IHelperHost.Stub {
     public MobileHelperHost(Context context)throws IOException {
         this.context=context;
         appUid=context.getApplicationInfo().uid;
-        if(android.os.Process.myUid()!=2000)throw new SecurityException("ADB shell mode required");
+        if(android.os.Process.myUid()!=2000&&android.os.Process.myUid()!=0)throw new SecurityException("root or shell required");
         // Take over an earlier ADB-started instance using its existing stop protocol.
         new File(ROOT+"tabfold-live.stop").createNewFile();new File(ROOT+"tabfold-projection-controller.stop").createNewFile();
         SystemClock.sleep(1200);

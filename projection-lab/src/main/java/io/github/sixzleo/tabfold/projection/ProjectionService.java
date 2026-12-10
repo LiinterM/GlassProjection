@@ -89,6 +89,8 @@ public final class ProjectionService extends AccessibilityService implements Sen
     private int generation,attempts;
     private DesktopProjection overlay;
     private volatile MirrorPreview mirrorPreview;
+    /** 折叠过程中（两端之间）为 true，宿主的自动重启会跳过，避免画面闪断 */
+    static volatile boolean foldBusy;
     private volatile long mirrorUntil;
     private boolean livePreferred;
     private long liveUntil;
@@ -170,14 +172,37 @@ public final class ProjectionService extends AccessibilityService implements Sen
         b.putFloat("blurStrength",AnimationSettings.blurPercent/100f);
         b.putInt("stretchPercent",AnimationSettings.stretchPercent);
         b.putInt("startAngle",AnimationSettings.startAngle);
-        FoldPose pose=foldPose;b.putFloat("angle",pose.angle());b.putFloat("rawAngle",pose.rawAngle);
-        b.putBoolean("projectionBlocked",pose.blocksProjection());b.putBoolean("fullyOpened",pose.fullyOpened());
+        FoldPose pose=foldPose;b.putFloat("angle",publishedAngle());b.putFloat("rawAngle",pose.rawAngle);
+        b.putBoolean("projectionBlocked",publishedBlocked());b.putBoolean("fullyOpened",pose.fullyOpened());
         return b;
     }
+    /** 给设置页用的实时诊断快照 */
+    static String debugSnapshot(){
+        FoldPose p=foldPose;
+        StringBuilder sb=new StringBuilder();
+        sb.append("角度 raw=").append(Float.isNaN(p.rawAngle)?"--":String.format("%.1f",p.rawAngle));
+        sb.append(" 发布角=").append(String.format("%.1f",publishedAngle()));
+        sb.append("\nposture=").append(p.postureStatus);
+        sb.append("  fold=").append(p.foldStatus);
+        sb.append("  contact=").append(p.directContactStatus);
+        boolean fo=p.postureStatus==3&&p.foldStatus==0;
+        boolean fc=p.postureStatus==0&&p.foldStatus==1;
+        sb.append("\n完全展开=").append(fo?"是":"否");
+        sb.append("  完全合并=").append(fc?"是":"否");
+        sb.append("  端点屏蔽=").append(fo||fc?"是":"否");
+        sb.append("  posture持续=").append(postureSince==0?"0":((android.os.SystemClock.uptimeMillis()-postureSince)+"ms"));
+        sb.append("\n动画发布=").append(publishedBlocked()?"否（屏蔽）":"是");
+        return sb.toString();
+    }
+    private static float publishedAngle(){
+        FoldPose p=foldPose;
+        return p.angle();
+    }
+    private static boolean publishedBlocked(){return renderQuiet||foldPose.blocksProjection();}
     static void putFoldPose(Bundle b){
         FoldPose pose=foldPose;
-        b.putFloat("angle",pose.angle());b.putFloat("rawAngle",pose.rawAngle);
-        b.putInt("foldStatus",pose.foldStatus);b.putBoolean("projectionBlocked",pose.blocksProjection());
+        b.putFloat("angle",publishedAngle());b.putFloat("rawAngle",pose.rawAngle);
+        b.putInt("foldStatus",pose.foldStatus);b.putBoolean("projectionBlocked",publishedBlocked());
         b.putInt("contactStatus",pose.contactStatus);
         b.putBoolean("closedLatched",pose.closedLatched());
         b.putInt("directContactStatus",pose.directContactStatus);
@@ -231,8 +256,8 @@ public final class ProjectionService extends AccessibilityService implements Sen
         Sensor sensor=sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);if(sensor!=null)sensors.registerListener(this,sensor,20000);
         displays.registerDisplayListener(displayListener,main);status="已开启，等待桌面";main.post(tick);
         Log.i("ProjectionDesktop","CONNECTED homes="+homes+" physicalFold="+(physicalFoldSensor!=null)+" directContact="+(directContactSensor!=null));
+        MobileHelper.hostRestarted=()->main.post(this::remountAnimation);
         MobileHelper.start(this);
-
     }
     private boolean home() {
         homeUncertain=false;
@@ -303,6 +328,14 @@ public final class ProjectionService extends AccessibilityService implements Sen
         for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo c=node.getChild(i);if(c!=null)try{collect(c,value,depth+1);}finally{c.recycle();}}
     }
     private boolean updateSuspended;
+    private boolean lastAllowed;
+    private long lastLockCheck;
+    private float lastHinge=Float.NaN;
+    private long hingeMovedAt;
+    private static volatile boolean renderQuiet;
+    private static long postureSince;
+    private int lastPosture=-9;
+    private long postureChangedAt;
     private void update() {
         if(updateSuspended)return;
         try{updateState();}finally{
@@ -325,11 +358,36 @@ public final class ProjectionService extends AccessibilityService implements Sen
         lockScreen=global?locked&&!standby:livePreferred&&lockGate.visible(locked,!standby,locked&&!standby?lockWindowState():0,now);
         appBlocked=appBlocked(now,locked);
         allowed=d!=null&&!standby&&!appBlocked&&(global || home || lockScreen || (homeUncertain && now-lastHomeAt<1000));updatedAt=now;
+        if(allowed&&!lastAllowed)MobileHelper.lockInnerRotation();
+        if(allowed&&now-lastLockCheck>60000){lastLockCheck=now;MobileHelper.lockInnerRotation();}
+        lastAllowed=allowed;
         holdGate.configure(AnimationSettings.holdSeconds,AnimationSettings.startAngle);
         boolean held=holdGate.update(now,hinge,allowed);
         if(held!=foldHeld){foldHeld=held;Log.i("ProjectionHold",(held?"RETURN_TO_NORMAL":"FOLLOW_HINGE")+" angle="+hinge);}
         long oldCoverToken=coverToken;boolean wasFading=screenFadeActive;
+        foldBusy=!foldPose.blocksProjection();
         screenFade.configure(AnimationSettings.openAngle,AnimationSettings.closeAngle);
+        // 端点态：完全展开(posture=3,fold=0) / 完全合并(posture=0,fold=1)
+        boolean fullyOpen=foldPose.postureStatus==3&&foldPose.foldStatus==0;
+        boolean fullyClosed=foldPose.postureStatus==0&&foldPose.foldStatus==1;
+        int posture=foldPose.postureStatus;
+        // 0/1 阶段交给霍尔接触位判断：还吸合(contact=0)就不出动画，一分离(contact=1)立刻出
+        boolean foldedSide=posture==0||posture==1;
+        boolean contactTouching=foldPose.directContactStatus==0;
+        boolean contactBlock=foldedSide&&contactTouching;
+        // posture=2 与 3 之间会来回跳，需要 90ms 去抖
+        boolean postureStable;
+        if(posture==2){
+            if(postureSince==0)postureSince=now;
+            postureStable=(now-postureSince)>=90;
+        }else{
+            postureSince=0;
+            postureStable=true;
+        }
+        // 有霍尔数据时，闭合只认 contact=0；fold=1 在展开初段还会残留，不能拿它当闭合
+        boolean contactKnown=foldPose.directContactStatus==0||foldPose.directContactStatus==1;
+        boolean closedState=contactKnown?foldPose.directContactStatus==0:fullyClosed;
+        renderQuiet=fullyOpen||(foldedSide&&closedState)||(posture==2&&!postureStable);
         screenFade.update(now,hinge,primaryInner,mirrorFold&&now<mirrorUntil&&allowed&&!standby,held);
         coverToken=screenFade.token();coverStarted=screenFade.startedAt();
         coverBacking=screenFade.backing();screenDarkness=screenFade.darkness();screenFadeActive=screenFade.active();
@@ -469,6 +527,60 @@ public final class ProjectionService extends AccessibilityService implements Sen
             }
         }
     }
+    /** 宿主重启后同步重新挂载动画（看门狗/折叠自检/截图自检都会走到这里） */
+    private void remountAnimation(){
+        try{
+            if(mirrorPreview!=null){try{mirrorPreview.close();}catch(Exception ignored){}mirrorPreview=null;}
+            reset();update();
+            Diag.log("remount: 宿主重启，动画已重新挂载");
+        }catch(Exception e){Diag.log("remount ERR "+e);}
+    }
+    /** 折叠开始时做一次截图自检：无障碍截图失效就把镜像面和宿主一起重建 */
+    private void captureHealthCheck(){
+        main.postDelayed(()->{
+            try{
+                takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
+                    public void onSuccess(ScreenshotResult result){ result.getHardwareBuffer().close(); }
+                    public void onFailure(int error){
+                        Diag.log("capture health: screenshot failed "+error+", rebuild mirror+host");
+                        if(mirrorPreview!=null){ try{mirrorPreview.close();}catch(Exception ignored){} mirrorPreview=null; }
+                        MobileHelper.startHost();
+                    }
+                });
+            }catch(Exception e){Diag.log("capture health ERR "+e);}
+        },1500);
+    }
+    /** CarWith 投屏中（WiFi Direct p2p 网卡存在）时不锁屏 */
+    private boolean carProjecting(){
+        try{
+            java.util.Enumeration<java.net.NetworkInterface> e=java.net.NetworkInterface.getNetworkInterfaces();
+            while(e!=null&&e.hasMoreElements()){
+                java.net.NetworkInterface ni=e.nextElement();
+                String n=ni.getName();
+                if(n==null||!n.startsWith("p2p"))continue;
+                java.util.Enumeration<java.net.InetAddress> a=ni.getInetAddresses();
+                while(a.hasMoreElements()) if(a.nextElement() instanceof java.net.Inet4Address) return true;
+            }
+        }catch(Exception ignored){ }
+        return false;
+    }
+    /** 合上时如果停在桌面就锁屏；在应用里则保持亮屏 */
+    private void lockIfHomeOnFold(){
+        try{
+            if(!connected||!AnimationSettings.foldLock)return;
+            if(carProjecting()){Diag.log("car projecting -> skip fold lock");return;}
+            KeyguardManager km=getSystemService(KeyguardManager.class);
+            PowerManager pm=getSystemService(PowerManager.class);
+            if(km==null||pm==null)return;
+            if(km.isKeyguardLocked()||!pm.isInteractive())return;
+            if(!home())return;
+            boolean ok=performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+            Log.i("ProjectionFold","HOME_FOLD_LOCK ok="+ok);
+            Diag.log("home fold -> lock="+ok);
+        }catch(Exception e){
+            Log.w("ProjectionFold","home fold lock failed",e);
+        }
+    }
     @Override public void onInterrupt(){reset();}
     public void onSensorChanged(SensorEvent e){
         if(e.values.length==0)return;
@@ -477,6 +589,8 @@ public final class ProjectionService extends AccessibilityService implements Sen
         else if(e.sensor.getType()==Sensor.TYPE_HINGE_ANGLE)next=before.withAngle(e.values[0],e.timestamp);
         if(next==before)return;
         foldPose=next;
+        if(next.foldStatus==1&&before.foldStatus!=1){lockIfHomeOnFold();MobileHelper.ensureHealthy();captureHealthCheck();}
+        else if(next.foldStatus!=before.foldStatus)MobileHelper.ensureHealthy();
         if(next.foldStatus!=before.foldStatus||next.contactStatus!=before.contactStatus||next.postureStatus!=before.postureStatus||next.fullyOpened()!=before.fullyOpened()||next.closedLatched()!=before.closedLatched()||next.directContactStatus!=before.directContactStatus){
             fingerSwipe.reset();
             Log.i("ProjectionFold","PHYSICAL status="+next.foldStatus+" contact="+next.contactStatus+" posture="+next.postureStatus+" rawAngle="+next.rawAngle+" blocked="+next.blocksProjection()+" closedLatched="+next.closedLatched()+" directContact="+next.directContactStatus);

@@ -6,6 +6,7 @@ import android.os.Bundle;
 public final class ProjectionApp extends Application {
     @Override public void onCreate(){
         super.onCreate();
+        RootBootstrap.ensure(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks(){
             public void onActivityResumed(Activity activity){UpdateCoordinator.get(ProjectionApp.this).foreground(activity);}
             public void onActivityPaused(Activity activity){UpdateCoordinator.get(ProjectionApp.this).background(activity);}

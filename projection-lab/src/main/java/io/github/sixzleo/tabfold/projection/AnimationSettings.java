@@ -12,6 +12,8 @@ final class AnimationSettings {
     static volatile boolean globalEnabled;
     static volatile int holdSeconds=3;
     static volatile boolean swipeRestore;
+    static volatile boolean foldLock=true;
+    static volatile boolean autoHost=true;
     static volatile Set<String> blacklistedApps=Collections.emptySet();
     private static SharedPreferences prefs;
     static synchronized void init(Context context) {
@@ -25,6 +27,8 @@ final class AnimationSettings {
         globalEnabled=prefs.getBoolean("global",false);
         holdSeconds=clamp(prefs.getInt("hold_seconds",3),1,10);
         swipeRestore=prefs.getBoolean("swipe_restore",false);
+        foldLock=prefs.getBoolean("fold_lock",true);
+        autoHost=prefs.getBoolean("auto_host",true);
         blacklistedApps=Collections.unmodifiableSet(new HashSet<>(prefs.getStringSet("blacklisted_apps",Collections.emptySet())));
     }
     static int clamp(int v,int min,int max){return Math.max(min,Math.min(max,v));}
@@ -36,6 +40,8 @@ final class AnimationSettings {
     static void global(boolean value){globalEnabled=value;prefs.edit().putBoolean("global",value).apply();}
     static void hold(int value){holdSeconds=clamp(value,1,10);prefs.edit().putInt("hold_seconds",holdSeconds).apply();}
     static void swipe(boolean value){swipeRestore=value;prefs.edit().putBoolean("swipe_restore",value).apply();}
+    static void foldLock(boolean value){foldLock=value;prefs.edit().putBoolean("fold_lock",value).apply();}
+    static void autoHost(boolean value){autoHost=value;prefs.edit().putBoolean("auto_host",value).apply();}
     static void blacklist(String packageName,boolean blocked){
         Set<String> next=new HashSet<>(blacklistedApps);
         if(blocked)next.add(packageName);else next.remove(packageName);

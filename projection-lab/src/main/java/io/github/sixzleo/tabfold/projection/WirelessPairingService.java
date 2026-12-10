@@ -78,7 +78,6 @@ public final class WirelessPairingService extends Service {
         b.addAction(new Notification.Action.Builder(null,"结束",PendingIntent.getService(this,3,new Intent(this,WirelessPairingService.class).setAction("cancel"),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE)).build());
         return b.build();
     }
-    @Override public void onTimeout(int startId,int fgsType){stopSelf();}
     @Override public void onDestroy(){closed=true;main.removeCallbacksAndMessages(null);if(discovery!=null)discovery.stop();super.onDestroy();}
     @Override public IBinder onBind(Intent intent){return null;}
 }

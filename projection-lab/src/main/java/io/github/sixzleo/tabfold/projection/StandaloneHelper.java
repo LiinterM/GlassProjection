@@ -9,7 +9,7 @@ import java.nio.channels.FileLock;
 public final class StandaloneHelper {
     public static void main(String[] args)throws Exception {
         System.out.println("START standalone host");
-        if(android.os.Process.myUid()!=2000)throw new SecurityException("ADB shell required");
+        if(android.os.Process.myUid()!=2000&&android.os.Process.myUid()!=0)throw new SecurityException("root required");
         try(RandomAccessFile file=new RandomAccessFile("/data/local/tmp/glass-standalone.lock","rw");
             FileLock lock=file.getChannel().tryLock()){
             if(lock==null){System.out.println("EXIT another host holds the lock");return;}
@@ -33,7 +33,7 @@ public final class StandaloneHelper {
             Handler handler=new Handler(Looper.getMainLooper());
             handler.post(new Runnable(){private boolean announced;public void run(){
                 try{
-                    Bundle result=(Bundle)call.invoke(provider,new AttributionSource.Builder(2000).setPackageName("com.android.shell").build(),authority,"helper-connect",null,extras);
+                    Bundle result=(Bundle)call.invoke(provider,new AttributionSource.Builder(android.os.Process.myUid()).setPackageName("com.android.shell").build(),authority,"helper-connect",null,extras);
                     if(result==null||!result.getBoolean("accepted")){System.out.println("EXIT application rejected host");host.destroy();return;}
                     if(!announced){System.out.println("READY application accepted host");announced=true;}
                     handler.postDelayed(this,3000);
