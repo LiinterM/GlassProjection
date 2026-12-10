@@ -126,6 +126,19 @@ projection-lab/build/outputs/apk/debug/projection-lab-debug.apk
 
 本项目代码采用 [MIT License](LICENSE)，第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。这是社区独立实验，与 Apple、小米或上述参考项目没有官方合作关系。
 
+
+## 权限说明（哪些功能需要 root）
+
+| 功能 | 权限要求 |
+|---|---|
+| 折叠动画本体（淡出/镜像/悬停恢复） | 无障碍服务，**不需要 root** |
+| 合上锁屏（fold lock） | 无障碍服务，**不需要 root** |
+| 实时状态监控 | **不需要任何特殊权限** |
+| 截图自检 | 无障碍截图权限，**不需要 root** |
+| 启动 / 重启渲染助手 | **若有 root 权限可实现**；无 root 时用 Shizuku 替代 |
+| 宿主自恢复（看门狗/折叠自检/截图自检） | **若有 root 权限可实现**；无 root 时走 Shizuku |
+| 「用 root 重写权限」按钮 | **需要 root**（可选） |
+
 ## 本分支改了什么（LiinterM 版本）
 
 ### 原版的问题
