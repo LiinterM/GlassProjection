@@ -7,8 +7,8 @@ android {
         applicationId = "io.github.sixzleo.tabfold.projection"
         minSdk = 33
         targetSdk = 34
-        versionCode = 105
-        versionName = "0.4.30"
+        versionCode = 106
+        versionName = "0.4.31"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -185,6 +185,7 @@ public final class ProjectionService extends AccessibilityService implements Sen
         sb.append("\nposture=").append(p.postureStatus);
         sb.append("  fold=").append(p.foldStatus);
         sb.append("  contact=").append(p.directContactStatus);
+        sb.append("(age=").append(p.directContactAgeMs(SystemClock.elapsedRealtimeNanos())).append("ms)");
         boolean fo=p.postureStatus==3&&p.foldStatus==0;
         boolean fc=p.postureStatus==0&&p.foldStatus==1;
         sb.append("\n完全展开=").append(fo?"是":"否");
@@ -367,15 +368,15 @@ public final class ProjectionService extends AccessibilityService implements Sen
         long oldCoverToken=coverToken;boolean wasFading=screenFadeActive;
         foldBusy=!foldPose.blocksProjection();
         screenFade.configure(AnimationSettings.openAngle,AnimationSettings.closeAngle);
-        // 端点态：完全展开(posture=3,fold=0) / 完全合并(posture=0,fold=1)
         boolean fullyOpen=foldPose.postureStatus==3&&foldPose.foldStatus==0;
         boolean fullyClosed=foldPose.postureStatus==0&&foldPose.foldStatus==1;
         int posture=foldPose.postureStatus;
-        // 0/1 阶段交给霍尔接触位判断：还吸合(contact=0)就不出动画，一分离(contact=1)立刻出
         boolean foldedSide=posture==0||posture==1;
-        boolean contactTouching=foldPose.directContactStatus==0;
-        boolean contactBlock=foldedSide&&contactTouching;
-        // posture=2 与 3 之间会来回跳，需要 90ms 去抖
+        // 霍尔数据必须“新鲜”才可信：合上后屏幕熄灭，采样会停，contact 会停在 1（陈旧值）
+        long hallAge=foldPose.directContactAgeMs(SystemClock.elapsedRealtimeNanos());
+        boolean contactKnown=(foldPose.directContactStatus==0||foldPose.directContactStatus==1)&&hallAge<800;
+        boolean closedState=contactKnown?foldPose.directContactStatus==0:fullyClosed;
+        // posture=2 与 3 之间会来回跳，需要 90ms 去抖；0/1 立即生效
         boolean postureStable;
         if(posture==2){
             if(postureSince==0)postureSince=now;
@@ -384,9 +385,6 @@ public final class ProjectionService extends AccessibilityService implements Sen
             postureSince=0;
             postureStable=true;
         }
-        // 有霍尔数据时，闭合只认 contact=0；fold=1 在展开初段还会残留，不能拿它当闭合
-        boolean contactKnown=foldPose.directContactStatus==0||foldPose.directContactStatus==1;
-        boolean closedState=contactKnown?foldPose.directContactStatus==0:fullyClosed;
         renderQuiet=fullyOpen||(foldedSide&&closedState)||(posture==2&&!postureStable);
         screenFade.update(now,hinge,primaryInner,mirrorFold&&now<mirrorUntil&&allowed&&!standby,held);
         coverToken=screenFade.token();coverStarted=screenFade.startedAt();
@@ -610,7 +608,7 @@ public final class ProjectionService extends AccessibilityService implements Sen
             FoldPose next=before.withDirectContactAvailable(available).withDirectContactEvent(copy,at);
             if(next==before)return;
             foldPose=next;
-            if(copy!=null&&copy.length>=9&&next.directContactAgeMs(at)==0){service.directContactField=copy[4];service.directContactBit=(int)copy[0];}
+            if(copy!=null&&copy.length>=9&&next.directContactAgeMs(at)==0){service.directContactField=copy.length>8?copy[8]:copy[4];service.directContactBit=(int)copy[0];}
             if(next.directContactStatus!=before.directContactStatus){
                 service.fingerSwipe.reset();
                 Log.i("ProjectionHall","CONTACT="+next.directContactStatus+" bit="+service.directContactBit+" field="+service.directContactField+" rawAngle="+next.rawAngle+" blocked="+next.blocksProjection());

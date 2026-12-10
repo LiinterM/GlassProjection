@@ -79,16 +79,9 @@ final class FoldPose {
     FoldPose withDirectContactEvent(float[] values,long at){
         if(directContactStatus==-2||values==null||values.length<9||at<=directContactAt)return this;
         if(values[0]!=0&&values[0]!=1)return this;
-        // The digital switch uses a wide 681/1630 hysteresis: the user-confirmed
-        // small gap still reports CLOSED at |field|~1200. Use the measured
-        // contact threshold with a narrower 10% release margin instead. Captured
-        // full-contact tilt remains above this threshold. Profile: lhasa only.
-        float field=Math.abs(values[4]),contactThreshold=values[6];
-        if(!Float.isFinite(field)||!Float.isFinite(contactThreshold)||contactThreshold<=0
-                ||!Float.isFinite(values[5])||values[5]<0||values[5]>=contactThreshold)return this;
-        int contact=directContactStatus>=0?directContactStatus:(int)values[0];
-        if(field>=contactThreshold)contact=0;
-        else if(field<=contactThreshold*.9f)contact=1;
+        // 实测：values[0] 就是数字霍尔位，0=吸合(contact)、1=分离。
+        // values[4]/阈值 那条路不可靠（无磁吸壳时磁场到不了阈值，永远判分离）。
+        int contact=(int)values[0];
         return new FoldPose(rawAngle,foldStatus,contactStatus,postureStatus,flatLatched,
             angleAt,foldAt,0,contact,at,physicalRequired);
     }
